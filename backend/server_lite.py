@@ -6,7 +6,8 @@ API ঠিক main.py-এর মতোই, তাই অ্যাপে কো�
 চালানোর কমান্ড (backend ফোল্ডারের ভেতর থেকে):
     python server_lite.py
 
-পরিবেশ-চলক (.env বা export দিয়ে): GEMINI_API_KEY, JARVIS_TOKEN, ঐচ্ছিক GEMINI_MODEL, HOST, PORT
+পরিবেশ-চলক (.env বা export দিয়ে): JARVIS_TOKEN এবং GEMINI_API_KEY বা GEMINI_KEYS_PATH,
+ঐচ্ছিক GEMINI_KEYS_RANGE (যেমন 17-24), GEMINI_MODEL, HOST, PORT
 HOST ডিফল্ট 127.0.0.1, অর্থাৎ শুধু এই ফোনের অ্যাপই সার্ভারে ঢুকতে পারবে (সবচেয়ে নিরাপদ)।
 """
 import json
@@ -18,8 +19,14 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from config import GEMINI_API_KEY, GEMINI_MODEL, HISTORY_LIMIT, JARVIS_TOKEN
+from config import (
+    GEMINI_API_KEY, GEMINI_BASE_URL, GEMINI_KEYS_PATH, GEMINI_KEYS_RANGE,
+    GEMINI_MODEL, HISTORY_LIMIT, JARVIS_TOKEN,
+)
+from keys import KeyPool, load_keys, scrub
 from modules.memory import add_message, init_db, recent_messages
+
+POOL = KeyPool(load_keys(GEMINI_API_KEY, GEMINI_KEYS_PATH, GEMINI_KEYS_RANGE))
 
 SYSTEM_PROMPT = (
     "তুমি JARVIS, একজন ব্যক্তিগত AI সহকারী। ব্যবহারকারী যে ভাষায় লেখেন (বাংলা বা ইংরেজি) "
@@ -67,10 +74,9 @@ def decide(req_id: str, allow: bool) -> bool:
 
 
 # ---------- Gemini ----------
-def gemini_generate(history: list) -> str:
-    if not GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY সেট করা নেই")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+def _call_gemini(key: str, history: list):
+    """একটি key দিয়ে একবার ডাকে। (সফল হলে লেখা, ব্যর্থ হলে HTTP কোড ও বার্তা)"""
+    url = f"{GEMINI_BASE_URL}/models/{GEMINI_MODEL}:generateContent"
     payload = {
         "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": h["role"], "parts": [{"text": h["text"]}]} for h in history],
@@ -78,22 +84,44 @@ def gemini_generate(history: list) -> str:
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
         method="POST",
     )
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+            return json.loads(resp.read().decode("utf-8")), 200, ""
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Gemini ত্রুটি {e.code}: {e.read().decode('utf-8', 'ignore')[:300]}")
+        return None, e.code, e.read().decode("utf-8", "ignore")[:300]
     except urllib.error.URLError as e:
         raise RuntimeError(f"ইন্টারনেট সংযোগ ত্রুটি: {e.reason}")
-    try:
-        parts = data["candidates"][0]["content"]["parts"]
-        text = "".join(p.get("text", "") for p in parts).strip()
-    except (KeyError, IndexError, TypeError):
-        raise RuntimeError("Gemini উত্তর দেয়নি: " + str(data)[:300])
-    return text or "(খালি উত্তর)"
+
+
+def gemini_generate(history: list) -> str:
+    if len(POOL) == 0:
+        raise RuntimeError("কোনো Gemini key পাওয়া যায়নি (GEMINI_API_KEY বা GEMINI_KEYS_PATH দিন)")
+    last_error = ""
+    for _ in range(len(POOL)):
+        got = POOL.acquire()
+        if got is None:
+            break
+        index, key = got
+        data, code, body = _call_gemini(key, history)
+        if code == 200:
+            try:
+                parts = data["candidates"][0]["content"]["parts"]
+                text = "".join(p.get("text", "") for p in parts).strip()
+            except (KeyError, IndexError, TypeError):
+                raise RuntimeError("Gemini উত্তর দেয়নি: " + scrub(str(data)[:300]))
+            return text or "(খালি উত্তর)"
+        last_error = f"Gemini ত্রুটি {code}: {scrub(body)}"
+        if code == 429:
+            POOL.rate_limited(index)   # ৫ মিনিট বিশ্রাম, পরের key চেষ্টা
+            continue
+        if code in (401, 403) or (code == 400 and "API key" in body):
+            POOL.dead(index)           # ২৪ ঘণ্টা বিশ্রাম, পরের key চেষ্টা
+            continue
+        raise RuntimeError(last_error)  # অন্য ত্রুটিতে key বদলে লাভ নেই
+    raise RuntimeError("সব key এখন বিশ্রামে বা অচল। " + last_error)
 
 
 # ---------- HTTP সার্ভার ----------
@@ -169,6 +197,7 @@ def main():
     if len(JARVIS_TOKEN) < 12:
         raise SystemExit("JARVIS_TOKEN সেট করা নেই বা খুব ছোট (কমপক্ষে ১২ অক্ষর দিন)")
     init_db()
+    print(f"Gemini key পাওয়া গেছে: {len(POOL)} টি")
     host = os.getenv("HOST", "127.0.0.1")
     port = int(os.getenv("PORT", "8000"))
     server = ThreadingHTTPServer((host, port), Handler)

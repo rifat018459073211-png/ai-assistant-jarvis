@@ -1,11 +1,23 @@
-"""server_lite-এর উপর স্থায়ী স্মৃতি। চালান: python server_memory.py"""
+"""server_lite-এর উপর স্থায়ী স্মৃতি ও 503 পুনঃচেষ্টা। চালান: python server_memory.py"""
 import re
+import time
 
 import server_lite
 from modules.memory import add_fact, delete_fact, list_facts
 
 BASE_PROMPT = server_lite.SYSTEM_PROMPT
 original_generate = server_lite.gemini_generate
+
+
+def generate_with_retry(history: list) -> str:
+    for wait in (2, 5):
+        try:
+            return original_generate(history)
+        except RuntimeError as e:
+            if not str(e).startswith("Gemini ত্রুটি 503"):
+                raise
+            time.sleep(wait)
+    return original_generate(history)
 
 
 def generate_with_memory(history: list) -> str:
@@ -32,7 +44,7 @@ def generate_with_memory(history: list) -> str:
     server_lite.SYSTEM_PROMPT = BASE_PROMPT
     if facts:
         server_lite.SYSTEM_PROMPT += "\nব্যবহারকারীর সম্পর্কে মনে রাখা তথ্য:\n" + facts
-    return original_generate(history)
+    return generate_with_retry(history)
 
 
 server_lite.gemini_generate = generate_with_memory

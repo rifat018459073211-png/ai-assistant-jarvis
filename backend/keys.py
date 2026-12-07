@@ -2,7 +2,8 @@
 
 key কোথা থেকে আসে:
   1. GEMINI_API_KEY (একটি key, ঐচ্ছিক)
-  2. GEMINI_KEYS_PATH: একটি ফাইল বা ফোল্ডার। ভেতরের লেখা থেকে "AIza..." গড়নের key খুঁজে নেয়।
+  2. GEMINI_KEYS_PATH: একটি ফাইল বা ফোল্ডার। ভেতরের লেখা থেকে "AIza..." বা "AQ...." গড়নের key খুঁজে নেয়
+     (যেমন ~/wabot/config.json, ফাইলটি শুধু পড়া হয়, বদলানো হয় না)।
   3. GEMINI_KEYS_RANGE: যেমন "17-24" (গোনা শুরু ১ থেকে), শুধু ওই ক্রমের key ব্যবহার হবে।
 
 বিশ্রামের নিয়ম: 429 (সীমা শেষ) হলে ৫ মিনিট, অচল (401/403) হলে ২৪ ঘণ্টা।
@@ -12,14 +13,14 @@ import re
 import threading
 import time
 
-KEY_RE = re.compile(r"AIza[0-9A-Za-z_\-]{35}")
+KEY_RE = re.compile(r"AIza[0-9A-Za-z_\-]{35}|AQ\.[0-9A-Za-z_\-]{20,}")
 RATE_REST = 300      # ৫ মিনিট
 DEAD_REST = 86400    # ২৪ ঘণ্টা
 
 
 def scrub(text: str) -> str:
     """লেখা থেকে key-র মতো অংশ মুছে ফেলে (ত্রুটির বার্তায় key ছাপা এড়াতে)।"""
-    return KEY_RE.sub("AIza***", text)
+    return KEY_RE.sub("***", text)
 
 
 def _files_in(path: str) -> list:

@@ -1,0 +1,17 @@
+# গোপন ফাইল: কখনো আপলোড করবেন না
+.env
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.apk
+*.jks
+*.keystore
+.idea/

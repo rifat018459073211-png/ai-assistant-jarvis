@@ -1,8 +1,4 @@
-"""সহজ স্মৃতি: কথোপকথন SQLite ফাইলে জমা থাকে।
-
-এটি শুরুর জন্য। পরের ধাপে AgentMemory যুক্ত করলে এই মডিউলের ভেতরটা বদলানো হবে,
-বাইরের ফাংশনগুলোর নাম একই থাকবে।
-"""
+"""সহজ স্মৃতি: কথোপকথন ও স্থায়ী তথ্য SQLite ফাইলে জমা থাকে।"""
 import sqlite3
 
 from config import DB_PATH
@@ -22,6 +18,12 @@ def init_db() -> None:
                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                )"""
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS facts (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   text TEXT NOT NULL
+               )"""
+        )
 
 
 def add_message(role: str, text: str) -> None:
@@ -36,3 +38,18 @@ def recent_messages(limit: int = 20) -> list[dict]:
         ).fetchall()
     rows.reverse()
     return [{"role": r, "text": t} for r, t in rows]
+
+
+def add_fact(text: str) -> int:
+    with _connect() as conn:
+        return conn.execute("INSERT INTO facts (text) VALUES (?)", (text,)).lastrowid
+
+
+def list_facts() -> list[tuple]:
+    with _connect() as conn:
+        return conn.execute("SELECT id, text FROM facts ORDER BY id").fetchall()
+
+
+def delete_fact(fact_id: int) -> bool:
+    with _connect() as conn:
+        return conn.execute("DELETE FROM facts WHERE id = ?", (fact_id,)).rowcount > 0
